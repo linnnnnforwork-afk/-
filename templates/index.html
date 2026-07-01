@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>缺失回報</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+    background: #f5f5f3;
+    margin: 0;
+    padding: 12px;
+    color: #1a1a1a;
+  }
+  h1 { font-size: 18px; font-weight: 600; margin: 4px 0 12px; }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .status-online { background: #e1f5ee; color: #085041; }
+  .status-offline { background: #faecde; color: #854f0b; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot-online { background: #1d9e75; }
+  .dot-offline { background: #ef9f27; }
+
+  .card {
+    background: white;
+    border-radius: 10px;
+    border: 1px solid #e0ded6;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .card-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 600;
+    font-size: 15px;
+    margin-bottom: 10px;
+  }
+  .remove-btn {
+    color: #993c1d;
+    background: none;
+    border: none;
+    font-size: 13px;
+    padding: 4px 8px;
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    color: #5f5e5a;
+    margin: 10px 0 4px;
+  }
+  input[type=text], textarea {
+    width: 100%;
+    border: 1px solid #d3d1c7;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 15px;
+    font-family: inherit;
+  }
+  textarea { min-height: 60px; resize: vertical; }
+  .date-row { display: flex; gap: 8px; align-items: center; }
+  .date-row input { width: 60px; text-align: center; }
+
+  .photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .photo-thumb {
+    position: relative;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid #d3d1c7;
+  }
+  .photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-thumb-loading { background: #f0ede6; display: flex; align-items: center; justify-content: center; }
+  .photo-thumb-loading span { font-size: 12px; color: #888; }
+  .photo-thumb .x-btn {
+    position: absolute; top: 2px; right: 2px;
+    width: 20px; height: 20px;
+    background: rgba(0,0,0,0.6); color: white;
+    border: none; border-radius: 50%;
+    font-size: 12px; line-height: 1;
+  }
+  .photo-thumb .save-btn {
+    position: absolute; bottom: 2px; right: 2px;
+    width: 22px; height: 22px;
+    background: rgba(0,0,0,0.55); color: white;
+    border-radius: 50%; font-size: 12px;
+    display: flex; align-items: center; justify-content: center;
+    text-decoration: none;
+  }
+  .photo-caption {
+    width: 100%;
+    font-size: 12px;
+    border: none;
+    border-top: 1px solid #eee;
+    padding: 4px 6px;
+    background: #faf9f7;
+  }
+  .add-photo-btn {
+    aspect-ratio: 1;
+    border: 1.5px dashed #b4b2a9;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    color: #888780;
+    background: #faf9f7;
+  }
+
+  .btn {
+    width: 100%;
+    padding: 12px;
+    border-radius: 8px;
+    border: none;
+    font-size: 15px;
+    font-weight: 600;
+    margin-top: 6px;
+  }
+  .btn-add { background: white; border: 1.5px dashed #888780; color: #5f5e5a; }
+  .btn-submit { background: #1d9e75; color: white; }
+  .btn-submit:disabled { background: #b4b2a9; }
+  .btn-submit-offline { background: #ef9f27; color: #412402; }
+
+  .pending-banner {
+    background: #faecde; color: #854f0b;
+    border-radius: 8px; padding: 10px 12px;
+    font-size: 13px; margin-bottom: 12px;
+  }
+  .result-item {
+    font-size: 13px; padding: 6px 0;
+    border-bottom: 1px solid #eee;
+  }
+  .result-ok { color: #0f6e56; }
+  .result-fail { color: #993c1d; }
+</style>
+</head>
+<body>
+
+<h1>缺失回報建檔</h1>
+
+<div id="statusBar" class="status-bar status-offline">
+  <span class="dot dot-offline"></span>
+  <span id="statusText">檢查網路中...</span>
+</div>
+
+<div id="pendingBanner" class="pending-banner" style="display:none;">
+  目前無網路，已填寫的缺失會先暫存在手機上，待有網路時請按下方「送出全部」批次建檔。請勿關閉此頁面或清除瀏覽器資料，以免暫存遺失。
+</div>
+
+<div id="itemsContainer"></div>
+
+<button class="btn btn-add" id="addItemBtn">+ 新增一筆缺失</button>
+<button class="btn btn-submit" id="submitBtn">送出全部</button>
+
+<div id="resultsBox"></div>
+
+<script>
+const STORAGE_KEY = "defect_pending_items_v1";
+const DB_NAME = "defect_photos_db";
+const DB_STORE = "photos";
+
+function genUUID() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+let items = [];
+let isOnline = false;
+let photoDB = null;
+
+// ----- IndexedDB 初始化 -----
+function openPhotoDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore(DB_STORE);
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+function dbPut(key, value) {
+  return new Promise((resolve, reject) => {
+    const tx = photoDB.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put(value, key);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+function dbGet(key) {
+  return new Promise((resolve, reject) => {
+    const tx = photoDB.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+function dbDelete(key) {
+  return new Promise(resolve => {
+    const tx = photoDB.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).delete(key);
+    tx.oncomplete = resolve;
+  });
+}
+function dbGetAllKeys() {
+  return new Promise((resolve, reject) => {
+    const tx = photoDB.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).getAllKeys();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// ----- localStorage（純文字欄位） -----
+function loadFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    items = raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    items = [];
+  }
+}
+function saveToStorage() {
+  const slim = items.map(item => ({
+    ...item,
+    photos: item.photos.map(p => ({
+      caption: p.caption,
+      filename: p.filename,
+      uploaded: p.uploaded,
+      loading: false,
+      dataURL: null,
+      previewUrl: null,
+      dbKey: p.dbKey || null
+    }))
+  }));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(slim)); }
+  catch (e) { console.warn("localStorage 寫入失敗:", e); }
+}
+
+// ----- 照片存入 IndexedDB -----
+async function savePhotoToDB(dataURL) {
+  const key = genUUID();
+  await dbPut(key, dataURL);
+  return key;
+}
+
+// ----- 還原所有照片的 dataURL -----
+async function restorePhotosFromDB() {
+  for (const item of items) {
+    for (const photo of item.photos) {
+      if (photo.dbKey && !photo.dataURL) {
+        const dataURL = await dbGet(photo.dbKey);
+        if (dataURL) { photo.dataURL = dataURL; photo.previewUrl = dataURL; }
+      }
+    }
+  }
+}
+
+// ----- 刪除不再使用的照片 -----
+async function cleanupOrphanPhotos() {
+  const usedKeys = new Set(
+    items.flatMap(item => item.photos.map(p => p.dbKey).filter(Boolean))
+  );
+  const allKeys = await dbGetAllKeys();
+  for (const key of allKeys) {
+    if (!usedKeys.has(key)) await dbDelete(key);
+  }
+}
+
+function newItem() {
+  return {
+    id: genUUID(),
+    location: "",
+    inspection_item: "",
+    correction: "",
+    due_year: "115",
+    due_month: "",
+    due_day: "",
+    form_no: "",
+    date: new Date().toISOString().slice(0,10).replace(/-/g, "."),
+    photos: [] // {filename, previewUrl, caption, uploaded}
+  };
+}
+
+function render() {
+  const container = document.getElementById("itemsContainer");
+  container.innerHTML = "";
+  items.forEach((item, idx) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <div class="card-title">
+        <span>缺失 #${idx + 1}</span>
+        <button class="remove-btn" data-action="remove" data-id="${item.id}">刪除</button>
+      </div>
+      <label>查驗部分 / 位置</label>
+      <input type="text" data-field="location" data-id="${item.id}" value="${item.location}" placeholder="例: 11F帷幕">
+      <label>查驗項目</label>
+      <input type="text" data-field="inspection_item" data-id="${item.id}" value="${item.inspection_item}" placeholder="例: 玻璃膠施作">
+      <label>改正事項說明</label>
+      <textarea data-field="correction" data-id="${item.id}" placeholder="描述缺失內容...">${item.correction}</textarea>
+      <label>預計改善完成日期</label>
+      <div class="date-row">
+        <input type="text" data-field="due_year" data-id="${item.id}" value="${item.due_year}" placeholder="年">年
+        <input type="text" data-field="due_month" data-id="${item.id}" value="${item.due_month}" placeholder="月">月
+        <input type="text" data-field="due_day" data-id="${item.id}" value="${item.due_day}" placeholder="日">日
+      </div>
+      <label>表單編號</label>
+      <input type="text" data-field="form_no" data-id="${item.id}" value="${item.form_no}" placeholder="例: 缺1150630-01">
+      <label>照片與說明</label>
+      <div class="photo-grid" id="photoGrid-${item.id}"></div>
+      <input type="file" accept="image/*" multiple style="display:none" id="fileInput-${item.id}">
+    `;
+    container.appendChild(card);
+
+    const grid = card.querySelector(`#photoGrid-${item.id}`);
+    item.photos.forEach((photo, pidx) => {
+      const thumb = document.createElement("div");
+      if (photo.loading) {
+        thumb.innerHTML = `
+          <div class="photo-thumb photo-thumb-loading">
+            <span>處理中…</span>
+          </div>
+          <input class="photo-caption" disabled placeholder="說明文字">
+        `;
+      } else {
+        thumb.innerHTML = `
+          <div class="photo-thumb">
+            <img src="${photo.previewUrl}">
+            <button class="x-btn" data-action="removePhoto" data-id="${item.id}" data-pidx="${pidx}">×</button>
+            <button class="save-btn" data-action="savePhoto" data-id="${item.id}" data-pidx="${pidx}" title="儲存到手機">⬇</button>
+          </div>
+          <input class="photo-caption" data-action="caption" data-id="${item.id}" data-pidx="${pidx}" value="${photo.caption}" placeholder="說明文字">
+        `;
+      }
+      grid.appendChild(thumb);
+    });
+    const addBtn = document.createElement("div");
+    addBtn.className = "add-photo-btn";
+    addBtn.textContent = "+";
+    addBtn.onclick = () => document.getElementById(`fileInput-${item.id}`).click();
+    grid.appendChild(addBtn);
+
+    card.querySelector(`#fileInput-${item.id}`).addEventListener("change", (e) => {
+      handleFiles(item.id, e.target.files);
+      e.target.value = "";
+    });
+  });
+}
+
+function resizeImageDataURL(dataURL) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const MAX = 1280;
+      let w = img.width, h = img.height;
+      if (w > MAX || h > MAX) {
+        if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
+        else       { w = Math.round(w * MAX / h); h = MAX; }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+
+      // 打上當天日期（右下角）
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,"0")}.${String(now.getDate()).padStart(2,"0")}`;
+      const fontSize = Math.max(16, Math.round(w * 0.035));
+      ctx.font = `bold ${fontSize}px sans-serif`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      const padding = Math.round(fontSize * 0.5);
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      const tw = ctx.measureText(dateStr).width;
+      ctx.fillRect(w - tw - padding * 2, h - fontSize - padding * 2, tw + padding * 2, fontSize + padding * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(dateStr, w - padding, h - padding);
+
+      resolve(canvas.toDataURL("image/jpeg", 0.78));
+      canvas.width = canvas.height = 0;
+    };
+    img.src = dataURL;
+  });
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => resolve(e.target.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleFiles(itemId, fileList) {
+  const item = items.find(i => i.id === itemId);
+  const files = Array.from(fileList);
+
+  // 立刻插入佔位圖
+  const startIdx = item.photos.length;
+  files.forEach(() => {
+    item.photos.push({ dataURL: null, previewUrl: null, caption: "", filename: null, uploaded: false, loading: true, dbKey: null });
+  });
+  render();
+
+  // 序列壓縮並存入 IndexedDB
+  for (let i = 0; i < files.length; i++) {
+    try {
+      const raw = await readFileAsDataURL(files[i]);
+      const dataURL = await resizeImageDataURL(raw);
+      const dbKey = photoDB ? await savePhotoToDB(dataURL) : null;
+      item.photos[startIdx + i] = { dataURL, previewUrl: dataURL, caption: "", filename: null, uploaded: false, loading: false, dbKey };
+    } catch (e) {
+      item.photos[startIdx + i] = { dataURL: null, previewUrl: null, caption: "", filename: null, uploaded: false, loading: false, dbKey: null };
+    }
+    render();
+  }
+  saveToStorage();
+}
+
+document.getElementById("addItemBtn").addEventListener("click", () => {
+  items.push(newItem());
+  saveToStorage();
+  render();
+});
+
+document.addEventListener("input", (e) => {
+  const field = e.target.dataset.field;
+  const id = e.target.dataset.id;
+  if (field) {
+    const item = items.find(i => i.id === id);
+    if (item) item[field] = e.target.value;
+    saveToStorage();
+  }
+  if (e.target.dataset.action === "caption") {
+    const item = items.find(i => i.id === e.target.dataset.id);
+    const pidx = parseInt(e.target.dataset.pidx, 10);
+    if (item && item.photos[pidx]) item.photos[pidx].caption = e.target.value;
+  }
+});
+
+document.addEventListener("click", async (e) => {
+  if (e.target.dataset.action === "remove") {
+    items = items.filter(i => i.id !== e.target.dataset.id);
+    saveToStorage();
+    render();
+  }
+  if (e.target.dataset.action === "removePhoto") {
+    const item = items.find(i => i.id === e.target.dataset.id);
+    const pidx = parseInt(e.target.dataset.pidx, 10);
+    if (item) item.photos.splice(pidx, 1);
+    render();
+  }
+  if (e.target.dataset.action === "savePhoto") {
+    const item = items.find(i => i.id === e.target.dataset.id);
+    const pidx = parseInt(e.target.dataset.pidx, 10);
+    const photo = item && item.photos[pidx];
+    if (!photo || !photo.dataURL) return;
+    const res = await fetch(photo.dataURL);
+    const blob = await res.blob();
+    const file = new File([blob], `photo_${pidx + 1}.jpg`, { type: "image/jpeg" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      // iOS/Android：跳出原生分享選單，點「儲存影像」即存入相簿
+      await navigator.share({ files: [file], title: "缺失照片" });
+    } else {
+      // 桌面瀏覽器：直接下載
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = file.name; a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+});
+
+// ---- 網路偵測: 實際打API測試,而不只看navigator.onLine ----
+async function checkRealConnectivity() {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch("/api/ping", {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    return res.ok;
+  } catch (e) {
+    clearTimeout(timeoutId);
+    console.error("connectivity check failed:", e);
+    return false;
+  }
+}
+
+async function updateStatus() {
+  try {
+    isOnline = await checkRealConnectivity();
+  } catch (e) {
+    console.error("updateStatus error:", e);
+    isOnline = false;
+  }
+  const bar = document.getElementById("statusBar");
+  const text = document.getElementById("statusText");
+  const banner = document.getElementById("pendingBanner");
+  const submitBtn = document.getElementById("submitBtn");
+
+  if (isOnline) {
+    bar.className = "status-bar status-online";
+    bar.querySelector(".dot").className = "dot dot-online";
+    text.textContent = "已連線，可即時送出";
+    banner.style.display = "none";
+    submitBtn.className = "btn btn-submit";
+    submitBtn.textContent = `送出全部 (${items.length}筆)`;
+  } else {
+    bar.className = "status-bar status-offline";
+    bar.querySelector(".dot").className = "dot dot-offline";
+    text.textContent = "無網路連線，資料將暫存於手機";
+    banner.style.display = items.length > 0 ? "block" : "none";
+    submitBtn.className = "btn btn-submit btn-submit-offline";
+    submitBtn.textContent = items.length > 0 ? `暫存中 (${items.length}筆) - 待有網路再送出` : "送出全部";
+  }
+}
+
+document.getElementById("submitBtn").addEventListener("click", async () => {
+  if (items.length === 0) {
+    alert("尚未填寫任何缺失");
+    return;
+  }
+  const online = await checkRealConnectivity();
+  if (!online) {
+    alert("目前無網路連線，資料已暫存在手機上。請移動到有網路的地方後再按一次「送出全部」。");
+    return;
+  }
+  await submitBatch();
+});
+
+async function submitBatch() {
+  const submitBtn = document.getElementById("submitBtn");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "上傳照片中...";
+
+  try {
+    // 先上傳所有尚未上傳的照片
+    for (const item of items) {
+      for (const photo of item.photos) {
+        if (!photo.uploaded) {
+          const formData = new FormData();
+          const blob = await fetch(photo.dataURL).then(r => r.blob());
+          formData.append("photo", blob, "photo.jpg");
+          const res = await fetch("/api/upload_photo", { method: "POST", body: formData });
+          const data = await res.json();
+          if (!data.ok) throw new Error("照片上傳失敗");
+          photo.filename = data.filename;
+          photo.uploaded = true;
+        }
+      }
+    }
+
+    submitBtn.textContent = "建檔中...";
+    const payload = {
+      items: items.map(item => ({
+        location: item.location,
+        inspection_item: item.inspection_item,
+        correction: item.correction,
+        due_year: item.due_year,
+        due_month: item.due_month,
+        due_day: item.due_day,
+        form_no: item.form_no,
+        date: item.date,
+        photos: item.photos.map(p => ({ filename: p.filename, caption: p.caption }))
+      }))
+    };
+
+    const res = await fetch("/api/submit_batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    showResults(data.results);
+
+    if (data.ok) {
+      items = [];
+      saveToStorage();
+      render();
+    }
+  } catch (e) {
+    alert("送出失敗: " + e.message + "\n資料仍保留在手機上，請稍後再試。");
+  } finally {
+    submitBtn.disabled = false;
+    updateStatus();
+  }
+}
+
+function showResults(results) {
+  const box = document.getElementById("resultsBox");
+  box.innerHTML = "<div class='card'><div class='card-title'>建檔結果</div>" +
+    results.map(r => `<div class="result-item ${r.ok ? 'result-ok' : 'result-fail'}">
+      第${r.index + 1}筆: ${r.ok ? '建檔成功 ✓ ' + r.filename : '失敗 - ' + r.error}
+    </div>`).join("") + "</div>";
+}
+
+// 離開前警告（防止誤觸重新整理）
+window.addEventListener("beforeunload", (e) => {
+  const hasPhotos = items.some(item => item.photos.some(p => p.dataURL && !p.uploaded));
+  if (hasPhotos) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
+// 初始化：開啟 IndexedDB → 還原文字資料 → 還原照片 → 渲染
+(async () => {
+  try { photoDB = await openPhotoDB(); } catch (e) { console.warn("IndexedDB 無法開啟:", e); }
+  loadFromStorage();
+  if (items.length === 0) items.push(newItem());
+  if (photoDB) await restorePhotosFromDB();
+  render();
+  updateStatus();
+  setInterval(updateStatus, 8000);
+  if (photoDB) cleanupOrphanPhotos();
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,8 @@
+static/uploads/*
+!static/uploads/.gitkeep
+output/*
+!output/.gitkeep
+__pycache__/
+*.pyc
+*.pyo
+.env
