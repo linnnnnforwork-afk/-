@@ -7,6 +7,7 @@
 """
 import os
 import copy
+import math
 import uuid
 import shutil
 from datetime import datetime
@@ -17,8 +18,11 @@ from docx.oxml.ns import qn
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_PATH = os.path.join(BASE_DIR, "template", "表7-3品質改正通知單(空白).docx")
+SAFETY_TEMPLATE_PATH = os.path.join(BASE_DIR, "template", "表2-49 施工安全衛生查核缺失改善通知紀錄表.docx")
 UPLOAD_DIR = os.path.join(BASE_DIR, "static", "uploads")
-OUTPUT_DIR = os.path.join(BASE_DIR, "output")
+OUTPUT_DIR = r"\\data1429.bioarch.com.tw\Public1429\011 二級抽查及檢驗紀錄表(二級)\07_不合格改善通知及追蹤\缺失單小幫手(bake)"
+# 若NAS無法連線時的備援本機路徑
+OUTPUT_DIR_FALLBACK = os.path.join(BASE_DIR, "output")
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 單次最多50MB(多筆+多張照片)
@@ -74,8 +78,9 @@ def _fill_photo_row(row, photo_path, caption):
 
 
 def fill_page1(doc, item):
-    # 填入表單編號（文件第4個段落 para3）
-    _overwrite_paragraph(doc.paragraphs[3], f"表單編號：{item['form_no']}")
+    # 填入表單編號（文件第4個段落 para3）；機電用 QB-流水號_日期 格式
+    page1_no = item.get("form_no_page1") or item["form_no"]
+    _overwrite_paragraph(doc.paragraphs[3], f"表單編號：{page1_no}")
 
     table = doc.tables[0]
     _overwrite_paragraph(table.rows[1].cells[0].paragraphs[0], f"二、查驗部分：{item['location']}")
@@ -87,10 +92,11 @@ def fill_page1(doc, item):
     else:
         cell4.add_paragraph(item["correction"])
 
+    # 巢狀表格的年月日是含標籤的格子，填「值+標籤」保留原標籤文字
     nested = cell4.tables[0]
-    _overwrite_paragraph(nested.rows[0].cells[1].paragraphs[0], item["due_year"])
-    _overwrite_paragraph(nested.rows[0].cells[2].paragraphs[0], item["due_month"])
-    _overwrite_paragraph(nested.rows[0].cells[3].paragraphs[0], item["due_day"])
+    _overwrite_paragraph(nested.rows[0].cells[1].paragraphs[0], f"{item['due_year']}年")
+    _overwrite_paragraph(nested.rows[0].cells[2].paragraphs[0], f"{item['due_month']}月")
+    _overwrite_paragraph(nested.rows[0].cells[3].paragraphs[0], f"{item['due_day']}日")
 
 
 def fill_page2(doc, item):
@@ -118,43 +124,159 @@ def fill_page2(doc, item):
         _fill_photo_row(new_row, extra["path"], extra["caption"])
 
 
+def fill_safety(doc, item):
+    """填寫表2-49 施工安全衛生查核缺失改善通知紀錄表"""
+    t = doc.tables[0]
+
+    # 查核日期 / 限定完成改善日期 (該列最後一格)
+    _overwrite_paragraph(t.rows[1].cells[-1].paragraphs[0], item.get("qc_date", ""))
+    due = f"{item.get('due_year','')}.{item.get('due_month','')}.{item.get('due_day','')}"
+    _overwrite_paragraph(t.rows[2].cells[-1].paragraphs[0], "" if due == ".." else due)
+
+    # 缺失事項: 一行一條，接在標題段落之後
+    cell = t.rows[3].cells[0]
+    lines = [l.strip() for l in (item.get("qc_items") or "").splitlines() if l.strip()]
+    for i, line in enumerate(lines):
+        pi = i + 1
+        if pi < len(cell.paragraphs):
+            _overwrite_paragraph(cell.paragraphs[pi], line)
+        else:
+            p = cell.add_paragraph()
+            _set_run_font(p.add_run(line))
+
+    # 缺失情形: 貼上全部照片，整體不超過 16cm(寬) x 9cm(高)
+    photos = item["photos"]
+    if photos:
+        from PIL import Image as PILImage
+        aspects = []
+        for photo in photos:
+            try:
+                with PILImage.open(photo["path"]) as im:
+                    aspects.append(im.width / im.height)
+            except OSError:
+                aspects.append(4 / 3)
+
+        # 從大到小嘗試高度，模擬換行排版，找出能塞進 16x9 的最大尺寸
+        MAX_W, MAX_H = 15.8, 8.8
+        img_h = 1.5
+        for h in [x / 10 for x in range(45, 14, -1)]:  # 4.5cm -> 1.5cm
+            row_w, rows = 0.0, 1
+            for a in aspects:
+                w = a * h + 0.15  # 加圖片間距
+                if row_w + w > MAX_W:
+                    rows += 1
+                    row_w = w
+                else:
+                    row_w += w
+            if rows * h <= MAX_H:
+                img_h = h
+                break
+
+        cell2 = t.rows[4].cells[0]
+        p = cell2.paragraphs[1] if len(cell2.paragraphs) > 1 else cell2.add_paragraph()
+        for r in list(p.runs):
+            r._element.getparent().remove(r._element)
+        for photo in photos:
+            run = p.add_run()
+            run.add_picture(photo["path"], height=Cm(img_h))
+            p.add_run(" ")
+
+
 def build_defect_doc(item, index=0):
     """單筆缺失資料 -> 產出一份docx，回傳輸出檔案路徑"""
-    doc = Document(TEMPLATE_PATH)
-    fill_page1(doc, item)
-    fill_page2(doc, item)
+    category = item.get("category", "土建")
 
-    safe_no = (item["form_no"] or "").replace("/", "-").replace("\\", "-").strip()
-    location = (item["location"] or "").replace(" ", "").strip()
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    def sanitize(text):
+        """移除Windows檔名不允許的字元"""
+        for ch in '/\\:*?"<>|':
+            text = text.replace(ch, "-")
+        return text.replace(" ", "").strip()
 
-    # 用表單編號+位置命名；若兩者皆空則用時間戳+序號避免覆蓋
-    if safe_no or location:
-        base_name = f"{safe_no}_{location}" if safe_no and location else (safe_no or location)
+    safe_no = sanitize(item["form_no"] or "")
+    location = sanitize(item["location"] or "")
+    insp_item = sanitize(item["inspection_item"] or "")
+    now = datetime.now()
+    roc_date = f"{now.year - 1911}{now.strftime('%m%d')}"  # 民國日期，例: 1150706
+    timestamp = now.strftime("%Y%m%d_%H%M%S")
+
+    # 依類型組出檔名與表內編號
+    if category == "職安":
+        # 民國日期QC-當天編號-流水編號第一條缺失事項(等N項)
+        lines = [l.strip() for l in (item.get("qc_items") or "").splitlines() if l.strip()]
+        first = sanitize(lines[0]) if lines else f"未填缺失事項_{index+1}"
+        daily = sanitize(item.get("qc_daily") or "01")
+        serial = sanitize(item.get("qc_serial") or "")
+        base_name = f"{roc_date}QC-{daily}-{serial}{first}"
+        if len(lines) > 1:
+            base_name += f"等{len(lines)}項"
+    elif category == "機電":
+        # QB-流水號_民國日期_查驗項目_品質改正通知單
+        serial = safe_no if safe_no.upper().startswith("QB-") else f"QB-{safe_no or '未編'}"
+        base_name = f"{serial}_{roc_date}_{insp_item or location or '未填項目'}_品質改正通知單"
+        item["form_no"] = serial                     # 第二頁 編號: QB-流水號
+        item["form_no_page1"] = f"{serial}_{roc_date}"  # 第一頁 表單編號: QB-流水號_日期
     else:
-        base_name = f"未命名_{timestamp}_{index+1}"
+        # 土建: 缺民國日期-查驗項目
+        base_name = f"缺{roc_date}-{insp_item or location or f'未填項目_{index+1}'}"
 
-    photo_dir = os.path.join(UPLOAD_DIR, base_name)
-    os.makedirs(photo_dir, exist_ok=True)
+    # 填表（編號組好之後才填）
+    if category == "職安":
+        doc = Document(SAFETY_TEMPLATE_PATH)
+        fill_safety(doc, item)
+    else:
+        doc = Document(TEMPLATE_PATH)
+        fill_page1(doc, item)
+        fill_page2(doc, item)
 
-    # 依上傳順序重新命名照片
+    # NAS優先，無法寫入時備援到本機output資料夾
+    # NAS結構: 缺失單小幫手(bake)\WORD 放文件、缺失單小幫手(bake)\照片 放照片
+    try:
+        word_dir = os.path.join(OUTPUT_DIR, "WORD")
+        photo_root = os.path.join(OUTPUT_DIR, "照片")
+        os.makedirs(word_dir, exist_ok=True)
+        os.makedirs(photo_root, exist_ok=True)
+    except OSError:
+        word_dir = OUTPUT_DIR_FALLBACK
+        photo_root = UPLOAD_DIR
+        os.makedirs(word_dir, exist_ok=True)
+
+    # 若同名檔已存在則加時間戳避免覆蓋
+    filename = f"{base_name}.docx"
+    out_path = os.path.join(word_dir, filename)
+    if os.path.exists(out_path):
+        filename = f"{base_name}_{timestamp}.docx"
+        out_path = os.path.join(word_dir, filename)
+
+    note = ""
+    try:
+        doc.save(out_path)
+    except OSError:
+        # NAS中途斷線等情況，退回本機
+        os.makedirs(OUTPUT_DIR_FALLBACK, exist_ok=True)
+        out_path = os.path.join(OUTPUT_DIR_FALLBACK, filename)
+        doc.save(out_path)
+        photo_root = UPLOAD_DIR
+        note = "（存於本機output，NAS無法寫入）"
+
+    # 存檔成功後才搬移照片（避免失敗時照片遺失）
+    photo_dir = os.path.join(photo_root, base_name)
+    try:
+        os.makedirs(photo_dir, exist_ok=True)
+    except OSError:
+        photo_dir = os.path.join(UPLOAD_DIR, base_name)
+        os.makedirs(photo_dir, exist_ok=True)
     for seq, photo in enumerate(item["photos"], start=1):
         src = photo["path"]
         ext = os.path.splitext(src)[1] or ".jpg"
         dst = os.path.join(photo_dir, f"{seq:02d}{ext}")
-        if os.path.exists(src):
-            shutil.move(src, dst)
-        photo["path"] = dst
+        try:
+            if os.path.exists(src):
+                shutil.move(src, dst)
+            photo["path"] = dst
+        except OSError:
+            pass  # 照片搬移失敗不影響建檔結果，留在原地
 
-    # 若同名檔已存在則加時間戳避免覆蓋
-    filename = f"{base_name}.docx"
-    out_path = os.path.join(OUTPUT_DIR, filename)
-    if os.path.exists(out_path):
-        filename = f"{base_name}_{timestamp}.docx"
-        out_path = os.path.join(OUTPUT_DIR, filename)
-
-    doc.save(out_path)
-    return filename
+    return filename + note
 
 
 # ---------- 路由 ----------
@@ -162,6 +284,22 @@ def build_defect_doc(item, index=0):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/ca.pem")
+@app.route("/ca.crt")
+def ca_cert():
+    """讓手機下載mkcert根憑證以信任本站HTTPS（一次性設定）
+    iOS 需要 application/x-x509-ca-cert 才會觸發描述檔安裝流程"""
+    return send_from_directory(os.path.join(BASE_DIR, "static"), "rootCA.pem",
+                               mimetype="application/x-x509-ca-cert",
+                               as_attachment=False, download_name="rootCA.crt")
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Service Worker 必須由根路徑提供，scope 才能涵蓋整個站台"""
+    return send_from_directory(os.path.join(BASE_DIR, "static"), "sw.js")
 
 
 @app.route("/api/ping")
@@ -215,6 +353,11 @@ def submit_batch():
                 photos.append({"path": photo_path, "caption": p.get("caption", "")})
 
             item = {
+                "category": raw_item.get("category", "土建"),
+                "qc_date": raw_item.get("qc_date", ""),
+                "qc_daily": raw_item.get("qc_daily", "01"),
+                "qc_serial": raw_item.get("qc_serial", ""),
+                "qc_items": raw_item.get("qc_items", ""),
                 "location": raw_item["location"],
                 "inspection_item": raw_item["inspection_item"],
                 "correction": raw_item["correction"],
@@ -236,6 +379,18 @@ def submit_batch():
 
 if __name__ == "__main__":
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    # host=0.0.0.0 讓同網段手機可以連線測試; 正式上NAS後再依環境調整
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    os.makedirs(OUTPUT_DIR_FALLBACK, exist_ok=True)
+    try:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        print(f"輸出目錄(NAS): {OUTPUT_DIR}")
+    except OSError:
+        print(f"警告: NAS無法連線，改用本機輸出: {OUTPUT_DIR_FALLBACK}")
+    # host=0.0.0.0 讓同網段手機可以連線測試
+    # HTTPS: 供 Service Worker 離線功能使用 (mkcert 憑證)
+    cert_path = os.path.join(BASE_DIR, "certs", "server.pem")
+    key_path = os.path.join(BASE_DIR, "certs", "server-key.pem")
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        app.run(host="0.0.0.0", port=5000, debug=True, ssl_context=(cert_path, key_path))
+    else:
+        print("警告: 找不到憑證，以HTTP啟動（離線功能無法使用）")
+        app.run(host="0.0.0.0", port=5000, debug=True)

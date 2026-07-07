@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>缺失回報</title>
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#1a9c6e">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <style>
   * { box-sizing: border-box; }
   body {
@@ -58,7 +61,7 @@
     color: #5f5e5a;
     margin: 10px 0 4px;
   }
-  input[type=text], textarea {
+  input[type=text], textarea, select {
     width: 100%;
     border: 1px solid #d3d1c7;
     border-radius: 6px;
@@ -150,7 +153,7 @@
 </head>
 <body>
 
-<h1>缺失回報建檔</h1>
+<h1>缺失單小幫手-台水工務所</h1>
 
 <div id="statusBar" class="status-bar status-offline">
   <span class="dot dot-offline"></span>
@@ -160,6 +163,11 @@
 <div id="pendingBanner" class="pending-banner" style="display:none;">
   目前無網路，已填寫的缺失會先暫存在手機上，待有網路時請按下方「送出全部」批次建檔。請勿關閉此頁面或清除瀏覽器資料，以免暫存遺失。
 </div>
+
+<label style="display:flex;align-items:center;gap:6px;margin:10px 0;font-size:14px;">
+  <input type="checkbox" id="stampDateChk" style="width:auto;">
+  照片自動加上今日日期（手機拍照已有日期時請關閉）
+</label>
 
 <div id="itemsContainer"></div>
 
@@ -280,9 +288,21 @@ async function cleanupOrphanPhotos() {
   }
 }
 
+function rocToday() {
+  const d = new Date();
+  return `${d.getFullYear() - 1911}.${String(d.getMonth()+1).padStart(2,"0")}.${String(d.getDate()).padStart(2,"0")}`;
+}
+
 function newItem() {
   return {
     id: genUUID(),
+    category: "土建",
+    qc_year: String(new Date().getFullYear() - 1911),
+    qc_month: String(new Date().getMonth() + 1).padStart(2, "0"),
+    qc_day: String(new Date().getDate()).padStart(2, "0"),
+    qc_daily: "01",
+    qc_serial: "",
+    qc_items: "",
     location: "",
     inspection_item: "",
     correction: "",
@@ -306,6 +326,33 @@ function render() {
         <span>缺失 #${idx + 1}</span>
         <button class="remove-btn" data-action="remove" data-id="${item.id}">刪除</button>
       </div>
+      <label>類型</label>
+      <select data-field="category" data-id="${item.id}">
+        <option value="土建" ${item.category !== "機電" && item.category !== "職安" ? "selected" : ""}>土建</option>
+        <option value="機電" ${item.category === "機電" ? "selected" : ""}>機電</option>
+        <option value="職安" ${item.category === "職安" ? "selected" : ""}>職安</option>
+      </select>
+      ${item.category === "職安" ? `
+      <label>查核日期</label>
+      <div class="date-row">
+        <input type="text" data-field="qc_year" data-id="${item.id}" value="${item.qc_year || ""}" placeholder="年">年
+        <input type="text" data-field="qc_month" data-id="${item.id}" value="${item.qc_month || ""}" placeholder="月">月
+        <input type="text" data-field="qc_day" data-id="${item.id}" value="${item.qc_day || ""}" placeholder="日">日
+      </div>
+      <label>限定完成改善日期</label>
+      <div class="date-row">
+        <input type="text" data-field="due_year" data-id="${item.id}" value="${item.due_year}" placeholder="年">年
+        <input type="text" data-field="due_month" data-id="${item.id}" value="${item.due_month}" placeholder="月">月
+        <input type="text" data-field="due_day" data-id="${item.id}" value="${item.due_day}" placeholder="日">日
+      </div>
+      <label>當天編號（通常是01）</label>
+      <input type="text" data-field="qc_daily" data-id="${item.id}" value="${item.qc_daily || "01"}" placeholder="01">
+      <label>流水編號</label>
+      <input type="text" data-field="qc_serial" data-id="${item.id}" value="${item.qc_serial || ""}" placeholder="例: 158">
+      <label>缺失事項（一行一條，含查核項目、內容及位置）</label>
+      <textarea data-field="qc_items" data-id="${item.id}" placeholder="例:&#10;R2F物料置放不當有物體飛落疑慮(請宣導物料置放安全)&#10;11F高空工作車未見檢查表">${item.qc_items || ""}</textarea>
+      <label>缺失情形照片</label>
+      ` : `
       <label>查驗部分 / 位置</label>
       <input type="text" data-field="location" data-id="${item.id}" value="${item.location}" placeholder="例: 11F帷幕">
       <label>查驗項目</label>
@@ -318,9 +365,10 @@ function render() {
         <input type="text" data-field="due_month" data-id="${item.id}" value="${item.due_month}" placeholder="月">月
         <input type="text" data-field="due_day" data-id="${item.id}" value="${item.due_day}" placeholder="日">日
       </div>
-      <label>表單編號</label>
-      <input type="text" data-field="form_no" data-id="${item.id}" value="${item.form_no}" placeholder="例: 缺1150630-01">
+      <label>表單編號${item.category === "機電" ? "（流水號，例: 142）" : "（可留空，自動以日期+查驗項目命名）"}</label>
+      <input type="text" data-field="form_no" data-id="${item.id}" value="${item.form_no}" placeholder="${item.category === "機電" ? "例: 142（會自動組成 QB-142）" : "例: 缺1150630-01（可留空）"}">
       <label>照片與說明</label>
+      `}
       <div class="photo-grid" id="photoGrid-${item.id}"></div>
       <input type="file" accept="image/*" multiple style="display:none" id="fileInput-${item.id}">
     `;
@@ -376,19 +424,21 @@ function resizeImageDataURL(dataURL) {
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
 
-      // 打上當天日期（右下角）
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,"0")}.${String(now.getDate()).padStart(2,"0")}`;
-      const fontSize = Math.max(16, Math.round(w * 0.035));
-      ctx.font = `bold ${fontSize}px sans-serif`;
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      const padding = Math.round(fontSize * 0.5);
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      const tw = ctx.measureText(dateStr).width;
-      ctx.fillRect(w - tw - padding * 2, h - fontSize - padding * 2, tw + padding * 2, fontSize + padding * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(dateStr, w - padding, h - padding);
+      // 依選項決定是否打上當天日期（右下角）
+      if (document.getElementById("stampDateChk").checked) {
+        const now = new Date();
+        const dateStr = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,"0")}.${String(now.getDate()).padStart(2,"0")}`;
+        const fontSize = Math.max(16, Math.round(w * 0.035));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        const padding = Math.round(fontSize * 0.5);
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        const tw = ctx.measureText(dateStr).width;
+        ctx.fillRect(w - tw - padding * 2, h - fontSize - padding * 2, tw + padding * 2, fontSize + padding * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(dateStr, w - padding, h - padding);
+      }
 
       resolve(canvas.toDataURL("image/jpeg", 0.78));
       canvas.width = canvas.height = 0;
@@ -445,6 +495,15 @@ document.addEventListener("input", (e) => {
     const item = items.find(i => i.id === id);
     if (item) item[field] = e.target.value;
     saveToStorage();
+    if (field === "category") {
+      if (e.target.value === "職安" && item && !item.qc_year) {
+        const d = new Date();
+        item.qc_year = String(d.getFullYear() - 1911);
+        item.qc_month = String(d.getMonth() + 1).padStart(2, "0");
+        item.qc_day = String(d.getDate()).padStart(2, "0");
+      }
+      render(); // 切換類型時更新欄位
+    }
   }
   if (e.target.dataset.action === "caption") {
     const item = items.find(i => i.id === e.target.dataset.id);
@@ -572,6 +631,11 @@ async function submitBatch() {
     submitBtn.textContent = "建檔中...";
     const payload = {
       items: items.map(item => ({
+        category: item.category || "土建",
+        qc_date: (item.qc_year && item.qc_month && item.qc_day) ? `${item.qc_year}.${item.qc_month}.${item.qc_day}` : "",
+        qc_daily: item.qc_daily || "01",
+        qc_serial: item.qc_serial || "",
+        qc_items: item.qc_items || "",
         location: item.location,
         inspection_item: item.inspection_item,
         correction: item.correction,
@@ -621,6 +685,18 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = "";
   }
 });
+
+// 日期浮水印偏好（記在手機裡）
+const stampChk = document.getElementById("stampDateChk");
+stampChk.checked = localStorage.getItem("stamp_date_pref") === "1";
+stampChk.addEventListener("change", () => {
+  localStorage.setItem("stamp_date_pref", stampChk.checked ? "1" : "0");
+});
+
+// 註冊 Service Worker（離線快取）
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(e => console.warn("SW註冊失敗:", e));
+}
 
 // 初始化：開啟 IndexedDB → 還原文字資料 → 還原照片 → 渲染
 (async () => {
